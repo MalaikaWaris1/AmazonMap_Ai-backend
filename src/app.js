@@ -15,6 +15,7 @@ import workspaceRouter from "./routes/workspace.routes.js";
 import shopifyRouter from "./routes/shopify.routes.js";
 import amazonRouter from "./routes/amazon.routes.js";
 import dataCleaningRouter from "./routes/dataCleaning.routes.js";
+import aiMappingRouter from "./routes/aiMapping.routes.js";
 
 // Routes Declaration
 app.use("/api/auth", authRouter);
@@ -23,5 +24,6 @@ app.use("/api/v1/workspaces", workspaceRouter);
 app.use("/api/v1/shopify", shopifyRouter);
 app.use("/api/v1/amazon", amazonRouter);
 app.use("/api/v1/data-cleaning", dataCleaningRouter);
+app.use("/api/v1/ai-mapping", aiMappingRouter);
 
 export { app };

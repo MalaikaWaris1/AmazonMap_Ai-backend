@@ -1,0 +1,126 @@
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import postprocess as pp  # noqa: E402
+
+MID = "ATVPDKIKX0DER"
+
+
+def good_listing(**overrides):
+    attrs = {
+        "item_name": [{"value": "StrideForm Men's Knit Running Shoes", "marketplace_id": MID}],
+        "brand": [{"value": "StrideForm", "marketplace_id": MID}],
+        "color": [{"value": "Black/White", "marketplace_id": MID}],
+        "size": [{"value": "10", "marketplace_id": MID}],
+        "recommended_browse_nodes": [{"value": "679255011", "marketplace_id": MID}],
+        "standard_price": [{"value": 96.0, "currency": "USD", "marketplace_id": MID}],
+    }
+    attrs.update(overrides)
+    return {"productType": "SHOES", "requirements": "LISTING", "attributes": attrs}
+
+
+CTX = {
+    "title": "StrideForm Men's Knit Running Shoes",
+    "vendor": "StrideForm",
+    "price": "96.00",
+    "color": "Black/White",
+    "size": "10",
+    "needs_size": True,
+}
+
+
+def test_clean_output_is_valid():
+    result = pp.process(json.dumps(good_listing()), CTX)
+    assert result["parsed"] and result["valid"]
+    assert result["issues"] == [] and result["filled_fields"] == []
+    assert result["repaired_json"] is False
+
+
+def test_code_fences_and_trailing_text_are_tolerated():
+    text = "```json\n" + json.dumps(good_listing()) + "\n```"
+    assert pp.process(text, CTX)["valid"]
+    text = json.dumps(good_listing()) + "\n\nHope this helps!"
+    assert pp.process(text, CTX)["valid"]
+
+
+def test_truncated_output_is_repaired():
+    full = json.dumps(good_listing())
+    for cut in (len(full) - 1, len(full) - 8, len(full) - 40, len(full) - 90):
+        result = pp.process(full[:cut], CTX)
+        assert result["parsed"], f"cut at {cut} was not repaired: {full[:cut][-40:]!r}"
+        assert result["repaired_json"] is True
+        assert isinstance(result["listing"]["attributes"], dict)
+
+
+def test_truncated_inside_key_and_inside_string():
+    full = json.dumps(good_listing())
+    for fragment in ('{"productType": "SHOES", "requirements": "LIS', '{"productType": "SHOES", "attrib'):
+        result = pp.process(fragment, CTX)
+        assert result["parsed"], fragment
+
+
+def test_missing_fields_are_filled_from_shopify_only():
+    listing = good_listing()
+    del listing["attributes"]["brand"]
+    del listing["attributes"]["standard_price"]
+    result = pp.process(json.dumps(listing), CTX)
+    assert set(result["filled_fields"]) == {"brand", "standard_price"}
+    price = result["listing"]["attributes"]["standard_price"][0]
+    assert price["value"] == 96.0 and price["currency"] == "USD"
+    assert result["listing"]["attributes"]["brand"][0]["value"] == "StrideForm"
+
+
+def test_browse_node_is_never_invented():
+    listing = good_listing()
+    del listing["attributes"]["recommended_browse_nodes"]
+    result = pp.process(json.dumps(listing), CTX)
+    assert result["valid"] is False
+    assert "missing_recommended_browse_nodes" in result["issues"]
+
+
+def test_missing_product_type_is_flagged():
+    listing = good_listing()
+    del listing["productType"]
+    result = pp.process(json.dumps(listing), CTX)
+    assert "missing_productType" in result["issues"]
+
+
+def test_plain_values_are_wrapped_and_extra_keys_dropped():
+    listing = good_listing(brand="StrideForm")
+    listing["variants"] = [{"x": 1}]
+    listing["color"] = "dup"
+    result = pp.process(json.dumps(listing), CTX)
+    assert result["valid"]
+    assert "brand" in result["normalized_fields"]
+    assert set(result["dropped_keys"]) == {"variants", "color"}
+    assert set(result["listing"]) <= {"productType", "requirements", "attributes"}
+
+
+def test_wrong_marketplace_and_currency_are_flagged():
+    bad = good_listing(
+        standard_price=[{"value": 96.0, "currency": "EUR", "marketplace_id": "XXXX"}],
+    )
+    issues = pp.process(json.dumps(bad), CTX)["issues"]
+    assert "bad_currency" in issues and "bad_marketplace_standard_price" in issues
+
+
+def test_garbage_output_is_unparseable():
+    result = pp.process("I'm sorry, I cannot help with that.", CTX)
+    assert result["parsed"] is False and result["issues"] == ["unparseable_json"]
+    assert pp.process("", CTX)["parsed"] is False
+    assert pp.process(None, CTX)["parsed"] is False
+
+
+def test_list_output_uses_first_object():
+    assert pp.process(json.dumps([good_listing()]), CTX)["valid"]
+
+
+def test_size_required_only_when_product_has_size():
+    listing = good_listing()
+    del listing["attributes"]["size"]
+    no_size_ctx = {**CTX, "needs_size": False, "size": None}
+    assert pp.process(json.dumps(listing), no_size_ctx)["valid"]
+    assert "missing_size" not in pp.process(json.dumps(listing), CTX)["issues"]  # filled from Shopify
