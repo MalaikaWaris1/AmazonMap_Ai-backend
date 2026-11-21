@@ -1,0 +1,10 @@
+const express=require('express');const path=require('node:path');const {RuleEngine,DEFAULT_RULES_DIR}=require('./engine');const {RuleSetError}=require('./errors');
+const app=express();app.use(express.json({limit:'10mb'}));
+const PORT=process.env.PORT||3000;const RULES_DIR=process.env.RULES_DIR||DEFAULT_RULES_DIR;
+app.get('/health',(req,res)=>res.json({status:'ok',service:'rule-based-transformation'}));
+app.get('/api/rulesets',(req,res)=>{try{const {RuleSetRegistry}=require('./ruleset');const registry=new RuleSetRegistry(RULES_DIR);res.json({active_version:registry.activeVersion(),available_versions:registry.availableVersions()});}catch(e){res.status(500).json({error:e.message});}});
+app.post('/api/transform',(req,res)=>{try{const engine=RuleEngine.fromRegistry(RULES_DIR,req.query.version||req.body?.rule_set_version||null);const mapping=req.body?.mapping??req.body;if(mapping===undefined)return res.status(400).json({error:'Request body must contain a mapping object, or be the mapping itself.'});res.json(engine.transform(mapping).toDict());}catch(e){res.status(e instanceof RuleSetError?400:500).json({error:e.message});}});
+app.post('/api/transform/batch',(req,res)=>{try{if(!Array.isArray(req.body?.mappings))return res.status(400).json({error:"Request body must contain 'mappings' as an array."});const engine=RuleEngine.fromRegistry(RULES_DIR,req.query.version||req.body.rule_set_version||null);const results=engine.transformMany(req.body.mappings);res.json({results:results.map(r=>r.toDict()),summary:{products:results.length,changes:results.reduce((n,r)=>n+r.changes.length,0),warnings:results.reduce((n,r)=>n+r.warnings.length,0),rule_set:{name:engine.ruleSet.name,version:engine.ruleSet.version}}});}catch(e){res.status(e instanceof RuleSetError?400:500).json({error:e.message});}});
+app.use((err,req,res,next)=>{if(err instanceof SyntaxError&&'body'in err)return res.status(400).json({error:'Invalid JSON request body'});next(err);});
+app.listen(PORT,()=>console.log(`Rule transformation API listening on port ${PORT}`));
+module.exports=app;

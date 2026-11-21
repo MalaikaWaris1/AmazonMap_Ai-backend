@@ -1,0 +1,13 @@
+const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');const {RuleEngine,transformMapping,parseRuleSet,RuleSetError}=require('../src');
+const sample=JSON.parse(fs.readFileSync(path.join(__dirname,'../examples/sample_mapping.json'),'utf8'));
+const rule=(name,type,fields,params)=>({name,type,fields,params});
+function makeSet(...rules){return parseRuleSet({name:'test',version:'1.0.0',rules});}
+const upper=rule('shout','field_format',['title'],{ops:[{op:'upper'}]});
+test('transforms sample mapping end to end',()=>{const r=transformMapping(sample);assert.equal(r.data.item_name,'Nike Air Zoom Pegasus Running Shoes for Men (Black)');assert.deepEqual(r.data.bullet_point,['Breathable mesh upper','Cushioned midsole for all-day comfort']);assert.deepEqual(r.data.item_weight,{value:2.65,unit:'pounds'});assert.deepEqual(r.data.list_price,{value:1299.5,currency:'USD'});assert.deepEqual([r.data.department,r.data.condition_type,r.data.country_of_origin],['mens','new_new','PK']);assert.equal(r.warnings.length,0);});
+test('records changes and does not mutate input',()=>{const input={title:'abc'};const r=new RuleEngine(makeSet(upper)).transform(input);assert.deepEqual(input,{title:'abc'});assert.deepEqual(r.data,{title:'ABC'});assert.equal(r.changes[0].rule_name,'shout');});
+test('wildcard path traversal works',()=>{const rs=makeSet(rule('trim','field_format',['attrs.*.value'],{ops:[{op:'trim'}]}));const r=new RuleEngine(rs).transform({attrs:[{value:' A '},{value:' B '}]});assert.deepEqual(r.data.attrs,[{value:'A'},{value:'B'}]);assert.equal(r.changes.length,2);});
+test('skips missing fields and disabled rules',()=>{const rs=makeSet({...upper,enabled:false});const r=new RuleEngine(rs).transform({other:'x'});assert.deepEqual(r.changes,[]);});
+test('warns and retains values that cannot be converted',()=>{const rs=makeSet(rule('weight','unit_conversion',['weight'],{category:'weight',target_unit:'kg'}));const r=new RuleEngine(rs).transform({weight:'a lot'});assert.equal(r.data.weight,'a lot');assert.equal(r.warnings.length,1);});
+test('second pass is idempotent',()=>{const first=transformMapping(sample);const second=transformMapping(first.data);assert.deepEqual(second.data,first.data);assert.equal(second.changes.length,0);assert.equal(second.warnings.length,0);});
+test('validates rule-set documents',()=>{assert.throws(()=>parseRuleSet({version:'1',rules:[]}),RuleSetError);assert.throws(()=>parseRuleSet({version:'1',rules:[upper,upper]}),RuleSetError);});
+test('supports batch transforms',()=>{const rs=makeSet(upper);const out=new RuleEngine(rs).transformMany([{title:'a'},{title:'b'}]);assert.deepEqual(out.map(x=>x.data.title),['A','B']);});
