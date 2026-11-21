@@ -83,5 +83,3 @@ Rule files remain in `rulesets/`. The active version is selected by `rulesets/ma
 npm test
 ```
 
-## Important notes
-The original Python README describes the shipped units, allowed values, currencies, and length limits as starter placeholders that require agreement with the project team/Amazon taxonomy. This conversion preserves those starter values; it does not claim they are final Amazon requirements. No AI/LLM calls or Amazon API calls are made by this module.
