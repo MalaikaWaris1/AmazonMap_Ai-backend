@@ -15,6 +15,10 @@ import workspaceRouter from "./routes/workspace.routes.js";
 import shopifyRouter from "./routes/shopify.routes.js";
 import amazonRouter from "./routes/amazon.routes.js";
 import dataCleaningRouter from "./routes/dataCleaning.routes.js";
+import ruleTransformRoutes from "./routes/ruleTransform.routes.js";
+import validationRoutes from "./routes/validation.routes.js";
+import sellerReviewRoutes from "./routes/sellerReview.routes.js";
+import amazonListingRoutes from "./routes/amazonListing.routes.js";
 
 // Routes Declaration
 app.use("/api/auth", authRouter);
@@ -23,5 +27,9 @@ app.use("/api/v1/workspaces", workspaceRouter);
 app.use("/api/v1/shopify", shopifyRouter);
 app.use("/api/v1/amazon", amazonRouter);
 app.use("/api/v1/data-cleaning", dataCleaningRouter);
+app.use("/api/v1/rule-transform", ruleTransformRoutes);
+app.use("/api/v1/validation", validationRoutes);
+app.use("/api/v1/seller-review", sellerReviewRoutes);
+app.use("/api/v1/amazon-listings", amazonListingRoutes);
 
 export { app };
