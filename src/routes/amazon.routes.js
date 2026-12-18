@@ -1,10 +1,16 @@
 import { Router } from "express";
-import { connectAmazonSandbox, getAmazonStatus } from "../controllers/amazon.controller.js";
+import { verifyJWT } from "../middleware/auth.middleware.js"; // Match exact path/name in workspace.routes.js
+import {
+    connectAmazonSandbox,
+    getAmazonStatus,
+    disconnectAmazonStore,
+} from "../controllers/amazon.controller.js";
 
 const router = Router();
 
-// Direct POST request instead of OAuth redirect
+router.use(verifyJWT);
 router.route("/connect").post(connectAmazonSandbox);
 router.route("/status").get(getAmazonStatus);
+router.route("/disconnect").delete(disconnectAmazonStore);
 
 export default router;

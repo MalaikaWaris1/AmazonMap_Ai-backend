@@ -18,16 +18,19 @@ const workspaceSchema = new Schema(
             type: Schema.Types.ObjectId,
             ref: "User",
             required: true,
+            index: true,
         },
         inviteToken: {
             type: String,
-            unique: true, // Har workspace ka alag unique invite token hoga
+            required: true,
+            unique: true,
         },
         members: [
             {
                 user: {
                     type: Schema.Types.ObjectId,
                     ref: "User",
+                    required: true,
                 },
                 role: {
                     type: String,
@@ -39,5 +42,7 @@ const workspaceSchema = new Schema(
     },
     { timestamps: true }
 );
+
+workspaceSchema.index({ "members.user": 1 });
 
 export const Workspace = mongoose.model("Workspace", workspaceSchema);

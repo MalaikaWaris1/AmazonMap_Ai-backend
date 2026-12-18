@@ -5,21 +5,24 @@ const storeSchema = new Schema(
         workspaceId: {
             type: Schema.Types.ObjectId,
             ref: "Workspace",
-            required: true
+            required: true,
+            unique: true,
         },
         shopDomain: {
             type: String,
             required: true,
-            trim: true
+            trim: true,
+            lowercase: true,
         },
         accessToken: {
             type: String,
-            required: true
+            required: true,
+            select: false,
         },
         isActive: {
             type: Boolean,
-            default: true
-        }
+            default: true,
+        },
     },
     { timestamps: true }
 );

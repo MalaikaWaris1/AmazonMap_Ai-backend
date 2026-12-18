@@ -1,98 +1,252 @@
+import crypto from "crypto";
+import mongoose from "mongoose";
 import { Workspace } from "../models/Workspace.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
-import crypto from "crypto";
 import { sendEmail } from "../utils/sendEmail.js";
 
-// 1. CREATE WORKSPACE (Updated with Invite Token)
-export const createWorkspace = asyncHandler(async (req, res) => {
-    const { name, slug } = req.body;
+const SLUG_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+const MAX_SLUG_LENGTH = 40;
+const MAX_CREATE_RETRIES = 5;
 
-    if (!name || !slug) {
-        return res.status(400).json({ error: "Name and slug are required" });
+const EMAIL_REGEX =
+    /^[a-zA-Z0-9._%+-]+@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,15}$/;
+
+// Resolve clean frontend origin (handles trailing slashes and comma-separated CORS_ORIGIN)
+const getFrontendBaseUrl = () =>
+    (
+        process.env.FRONTEND_URL ||
+        process.env.CORS_ORIGIN?.split(",")[0] ||
+        "http://localhost:5173"
+    )
+        .trim()
+        .replace(/\/+$/, "");
+
+const buildInviteLink = (slug, inviteToken) =>
+    `${getFrontendBaseUrl()}/join/${slug}?token=${inviteToken}`;
+
+const generateRandomCode = (length = 4) => {
+    let code = "";
+    for (let i = 0; i < length; i += 1) {
+        code += SLUG_ALPHABET[crypto.randomInt(0, SLUG_ALPHABET.length)];
     }
+    return code;
+};
 
-    const existingWorkspace = await Workspace.findOne({ slug });
-    if (existingWorkspace) {
-        return res.status(409).json({ error: "This Workspace URL is already taken." });
-    }
+// Always append a random suffix so slugs remain unique and non-enumerable
+const buildWorkspaceSlug = (name, codeLength = 4) => {
+    const normalizedBase = name
+        .normalize("NFKD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
 
-    // Ek unique invitation token auto-generate karein (e.g. invite-123xyz)
-    const inviteToken = crypto.randomBytes(16).toString("hex");
+    const maxBaseLength = MAX_SLUG_LENGTH - codeLength - 1; // Reserve space for "-" + code
+    const safeBase =
+        (normalizedBase || "workspace").slice(0, maxBaseLength).replace(/-+$/g, "") ||
+        "workspace";
 
-    const workspace = await Workspace.create({
-        name,
-        slug,
-        owner: req.user._id,
-        inviteToken,
-        members: [{ user: req.user._id, role: "admin" }],
-    });
+    return `${safeBase}-${generateRandomCode(codeLength)}`;
+};
 
-    res.status(201).json({ 
-        message: "Workspace created successfully", 
-        workspace,
-        inviteLink: `${process.env.CORS_ORIGIN}/join/${workspace.slug}?token=${inviteToken}` // Front-end join url
+const isValidEmail = (email = "") => {
+    if (!email || email.includes("..")) return false;
+    const [localPart] = email.split("@");
+    if (!localPart || localPart.startsWith(".") || localPart.endsWith(".")) return false;
+    return EMAIL_REGEX.test(email);
+};
+
+// Check whether the user is workspace owner or holds the admin role
+const isWorkspaceAdmin = (workspace, userId) => {
+    if ((workspace.owner?._id || workspace.owner)?.toString() === userId) return true;
+    return workspace.members.some(
+        (m) => (m.user?._id || m.user)?.toString() === userId && m.role === "admin"
+    );
+};
+
+// Strip raw inviteToken from API responses and expose inviteLink only to admins
+const formatWorkspaceForUser = (workspace, userId) => {
+    const obj = workspace.toObject ? workspace.toObject() : { ...workspace };
+    const isAdmin = isWorkspaceAdmin(workspace, userId);
+    const inviteLink = isAdmin && obj.inviteToken ? buildInviteLink(obj.slug, obj.inviteToken) : "";
+
+    delete obj.inviteToken;
+
+    return {
+        ...obj,
+        currentUserRole: isAdmin ? "admin" : "member",
+        ...(isAdmin ? { inviteLink } : {}),
+    };
+};
+
+// 1. GET ALL WORKSPACES FOR LOGGED-IN USER
+export const getMyWorkspaces = asyncHandler(async (req, res) => {
+    const userId = req.user._id.toString();
+
+    const workspaces = await Workspace.find({
+        $or: [{ owner: req.user._id }, { "members.user": req.user._id }],
+    })
+        .populate("owner", "fullName email")
+        .populate("members.user", "fullName email")
+        .sort({ createdAt: -1 });
+
+    return res.status(200).json({
+        workspaces: workspaces.map((ws) => formatWorkspaceForUser(ws, userId)),
     });
 });
 
-// 2. INVITE MEMBER VIA EMAIL
-export const inviteMemberByEmail = asyncHandler(async (req, res) => {
-    const { workspaceId, email } = req.body;
+// 2. CREATE WORKSPACE (Slug is auto-generated securely on the backend)
+export const createWorkspace = asyncHandler(async (req, res) => {
+    const cleanName = String(req.body?.name || "")
+        .replace(/\s+/g, " ")
+        .trim();
 
-    if (!email) {
-        return res.status(400).json({ error: "Email is required to invite" });
+    if (!cleanName) {
+        return res.status(400).json({ error: "Workspace name is required." });
+    }
+    if (cleanName.length < 2 || cleanName.length > 60) {
+        return res.status(400).json({
+            error: "Workspace name must be between 2 and 60 characters.",
+        });
     }
 
-    const workspace = await Workspace.findById(workspaceId);
+    let workspace = null;
+    for (let attempt = 0; attempt < MAX_CREATE_RETRIES; attempt += 1) {
+        // Widen suffix length after repeated collisions
+        const codeLength = attempt < 3 ? 4 : 6;
+        const slug = buildWorkspaceSlug(cleanName, codeLength);
+        const inviteToken = crypto.randomBytes(16).toString("hex");
+
+        try {
+            workspace = await Workspace.create({
+                name: cleanName,
+                slug,
+                owner: req.user._id,
+                inviteToken,
+                members: [{ user: req.user._id, role: "admin" }],
+            });
+            break;
+        } catch (err) {
+            const dupField = Object.keys(err?.keyPattern || {})[0];
+            const isRetryableCollision =
+                err?.code === 11000 &&
+                (!dupField || dupField === "slug" || dupField === "inviteToken");
+
+            if (isRetryableCollision && attempt < MAX_CREATE_RETRIES - 1) {
+                continue;
+            }
+            throw err;
+        }
+    }
+
     if (!workspace) {
-        return res.status(404).json({ error: "Workspace not found" });
+        return res.status(500).json({
+            error: "Unable to create workspace right now. Please try again.",
+        });
     }
 
-    // Check ke invite send karne wala is workspace ka owner ya admin hai
-    const isAdmin = workspace.members.some(
-        m => m.user.toString() === req.user._id.toString() && m.role === "admin"
+    await workspace.populate([
+        { path: "owner", select: "fullName email" },
+        { path: "members.user", select: "fullName email" },
+    ]);
+
+    const formatted = formatWorkspaceForUser(workspace, req.user._id.toString());
+
+    return res.status(201).json({
+        message: "Workspace created successfully",
+        workspace: formatted,
+        inviteLink: formatted.inviteLink,
+    });
+});
+
+// 3. INVITE MEMBER VIA EMAIL (Used from Settings -> Team)
+export const inviteMemberByEmail = asyncHandler(async (req, res) => {
+    const { workspaceId, email } = req.body || {};
+    const cleanEmail = String(email || "").trim().toLowerCase();
+
+    if (!workspaceId || !mongoose.Types.ObjectId.isValid(workspaceId)) {
+        return res.status(400).json({ error: "A valid workspace ID is required." });
+    }
+    if (!isValidEmail(cleanEmail)) {
+        return res.status(400).json({ error: "Please enter a valid email address." });
+    }
+    if (cleanEmail === req.user.email?.toLowerCase()) {
+        return res.status(400).json({ error: "You are already a member of this workspace." });
+    }
+
+    const workspace = await Workspace.findById(workspaceId).populate(
+        "members.user",
+        "fullName email"
     );
-    if (!isAdmin) {
-        return res.status(403).json({ error: "Only admins can invite other members" });
+    if (!workspace) {
+        return res.status(404).json({ error: "Workspace not found." });
     }
 
-    // Invitation link generate karna
-    const inviteLink = `${process.env.CORS_ORIGIN}/join/${workspace.slug}?token=${workspace.inviteToken}`;
-    const message = `Aapko ${req.user.fullName} ne "AmazonMap AI" workspace "${workspace.name}" mein join karne ki dawat di hai.\n\nWorkspace join karne ke liye is link par click karein:\n${inviteLink}\n\nYeh link click kar ke signup/login karein to aap space ka access pa sakein ge.`;
+    if (!isWorkspaceAdmin(workspace, req.user._id.toString())) {
+        return res.status(403).json({ error: "Only admins can invite other members." });
+    }
+
+    const alreadyMember = workspace.members.some(
+        (m) => m.user?.email?.toLowerCase() === cleanEmail
+    );
+    if (alreadyMember) {
+        return res.status(409).json({ error: "This user is already a member of this workspace." });
+    }
+
+    const inviteLink = buildInviteLink(workspace.slug, workspace.inviteToken);
+    const message =
+        `${req.user.fullName} invited you to join the "${workspace.name}" workspace on AmazonMap AI.\n\n` +
+        `Click the link below to join:\n${inviteLink}\n\n` +
+        `Sign up or log in with this link to access the workspace.`;
 
     try {
         await sendEmail({
-            email,
+            email: cleanEmail,
             subject: `Join ${workspace.name} on AmazonMap AI`,
             message,
         });
-        res.status(200).json({ message: "Invitation email sent successfully" });
-    } catch (error) {
+        return res.status(200).json({ message: "Invitation email sent successfully." });
+    } catch {
         return res.status(500).json({ error: "Email couldn't be sent. Please try again." });
     }
 });
 
-// 3. JOIN WORKSPACE (User Click On Invite Link)
+// 4. JOIN WORKSPACE (User clicks invite link)
 export const joinWorkspace = asyncHandler(async (req, res) => {
-    const { slug } = req.params;
-    const { token } = req.query; // Link se token nikalna 
+    const cleanSlug = String(req.params?.slug || "").trim().toLowerCase();
+    const cleanToken = String(req.query?.token || "").trim();
+    const userId = req.user._id.toString();
 
-    const workspace = await Workspace.findOne({ slug, inviteToken: token });
-    if (!workspace) {
-        return res.status(400).json({ error: "Invalid invite link or workspace does not exist" });
+    if (!cleanSlug || !cleanToken) {
+        return res.status(400).json({ error: "Invalid invite link." });
     }
 
-    // Check check ke user pehle se member to nahi hai
-    const isAlreadyMember = workspace.members.some(
-        m => m.user.toString() === req.user._id.toString()
-    );
+    const workspace = await Workspace.findOne({
+        slug: cleanSlug,
+        inviteToken: cleanToken,
+    });
+    if (!workspace) {
+        return res.status(400).json({
+            error: "Invalid invite link or workspace does not exist.",
+        });
+    }
+
+    const isAlreadyMember =
+        workspace.owner?.toString() === userId ||
+        workspace.members.some((m) => m.user?.toString() === userId);
 
     if (isAlreadyMember) {
-        return res.status(200).json({ message: "You are already a member of this workspace", workspace });
+        return res.status(200).json({
+            message: "You are already a member of this workspace.",
+            workspace: formatWorkspaceForUser(workspace, userId),
+        });
     }
 
-    // Doosre member ko is list mein include kar dein
     workspace.members.push({ user: req.user._id, role: "member" });
     await workspace.save();
 
-    res.status(200).json({ message: "Successfully joined the workspace!", workspace });
+    return res.status(200).json({
+        message: "Successfully joined the workspace!",
+        workspace: formatWorkspaceForUser(workspace, userId),
+    });
 });

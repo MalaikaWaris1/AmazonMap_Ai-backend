@@ -9,7 +9,7 @@ const userSchema = new Schema(
             type: String,
             required: true,
             trim: true,
-            index: true
+            index: true,
         },
         email: {
             type: String,
@@ -20,71 +20,97 @@ const userSchema = new Schema(
         },
         password: {
             type: String,
-            required: function() { return !this.googleId; } // Google login walo ke liye password zaroori nahi
+            // Password is optional for accounts created via Google OAuth
+            required: function () {
+                return !this.googleId;
+            },
         },
         googleId: {
-            type: String, // Jab Continue with Google use hoga
-            sparse: true
+            type: String,
+            sparse: true,
         },
         refreshToken: {
-            type: String
+            type: String,
         },
         lastLogin: {
-            type: Date 
+            type: Date,
         },
-        // Forget Password ke liye nayi fields
         forgotPasswordToken: {
-            type: String
+            type: String,
         },
         forgotPasswordExpiry: {
-            type: Date
-        }
+            type: Date,
+        },
     },
     { timestamps: true }
 );
 
-// Password encrypt karna (Save hone se pehle)
-userSchema.pre("save", async function (next) {
-    if (!this.isModified("password")) return next();
+// Hash password before saving when it is newly set or modified
+userSchema.pre("save", async function () {
+    if (!this.isModified("password") || !this.password) return;
     this.password = await bcrypt.hash(this.password, 10);
-    next();
 });
 
-// Password check karna
+// Compare plain-text password against stored hash
 userSchema.methods.isPasswordCorrect = async function (password) {
+    if (!this.password || !password) return false;
     return await bcrypt.compare(password, this.password);
 };
 
-// Access Token Generate
+// Validate jsonwebtoken timespan values (e.g. "15m", "1d", "10d", or positive seconds)
+const resolveTokenExpiry = (rawValue, fallback, envName) => {
+    const cleaned = String(rawValue ?? "").trim();
+
+    if (/^[1-9]\d*$/.test(cleaned)) return Number(cleaned);
+    if (/^[1-9]\d*(ms|s|m|h|d|w|y)$/i.test(cleaned)) return cleaned;
+
+    console.warn(
+        `[JWT] Invalid ${envName}: ${JSON.stringify(rawValue)}. Falling back to "${fallback}".`
+    );
+    return fallback;
+};
+
+// Generate short-lived access token
 userSchema.methods.generateAccessToken = function () {
+    const expiresIn = resolveTokenExpiry(
+        process.env.ACCESS_TOKEN_EXPIRY,
+        "1d",
+        "ACCESS_TOKEN_EXPIRY"
+    );
+
     return jwt.sign(
         { _id: this._id, email: this.email, fullName: this.fullName },
         process.env.ACCESS_TOKEN_SECRET,
-        { expiresIn: process.env.ACCESS_TOKEN_EXPIRY }
+        { expiresIn }
     );
 };
 
-// Refresh Token Generate
+// Generate refresh token for session renewal
 userSchema.methods.generateRefreshToken = function () {
+    const expiresIn = resolveTokenExpiry(
+        process.env.REFRESH_TOKEN_EXPIRY,
+        "10d",
+        "REFRESH_TOKEN_EXPIRY"
+    );
+
     return jwt.sign(
         { _id: this._id },
         process.env.REFRESH_TOKEN_SECRET,
-        { expiresIn: process.env.REFRESH_TOKEN_EXPIRY }
+        { expiresIn }
     );
 };
 
-// Password Reset Token Generate karna
+// Create SHA-256 hashed reset token (15-minute expiry) and return plain token for email link
 userSchema.methods.createPasswordResetToken = function () {
-    // 1. Ek random plain token banana (Yeh user ko email mein jayega)
     const resetToken = crypto.randomBytes(20).toString("hex");
 
-    // 2. Token ko encrypt (hash) kar ke database mein save karna (Security ke liye)
-    this.forgotPasswordToken = crypto.createHash("sha256").update(resetToken).digest("hex");
-    
-    // 3. Token ki expiry set karna (15 minutes = 15 * 60 * 1000 milliseconds)
-    this.forgotPasswordExpiry = Date.now() + 15 * 60 * 1000; 
+    this.forgotPasswordToken = crypto
+        .createHash("sha256")
+        .update(resetToken)
+        .digest("hex");
+    this.forgotPasswordExpiry = Date.now() + 15 * 60 * 1000;
 
-    return resetToken; // Plain token return kar rahe hain taake email mein bhej sakein
+    return resetToken;
 };
 
 export const User = mongoose.model("User", userSchema);

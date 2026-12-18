@@ -21,7 +21,7 @@ import sellerReviewRoutes from "./routes/sellerReview.routes.js";
 import amazonListingRoutes from "./routes/amazonListing.routes.js";
 
 // Routes Declaration
-app.use("/api/auth", authRouter);
+app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/workspaces", workspaceRouter);
 // Baqi routes ke sath isko add karein
 app.use("/api/v1/shopify", shopifyRouter);

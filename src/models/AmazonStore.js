@@ -6,13 +6,17 @@ const amazonStoreSchema = new Schema(
             type: Schema.Types.ObjectId,
             ref: "Workspace",
             required: true,
+            unique: true,
         },
         marketplaceId: {
             type: String,
-            required: true, // Frontend se aayega (e.g., US ke liye ATVPDKIKX0DER)
+            required: true,
+            trim: true,
         },
         nickname: {
-            type: String, // e.g., "My Sandbox Store"
+            type: String,
+            trim: true,
+            maxlength: 60,
             default: "Sandbox Store",
         },
         isActive: {

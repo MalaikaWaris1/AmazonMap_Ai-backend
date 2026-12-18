@@ -1,12 +1,26 @@
 import { Router } from "express";
-import { authShopify, callbackShopify } from "../controllers/shopify.controller.js";
-import { fetchShopifyProducts, importSelectedProducts } from "../controllers/shopifyImport.controller.js";
+import { verifyJWT } from "../middleware/auth.middleware.js";
+import {
+    createShopifyAuthUrl,
+    callbackShopify,
+    getShopifyStatus,
+    disconnectShopifyStore,
+} from "../controllers/shopify.controller.js";
+import {
+    fetchShopifyProducts,
+    importSelectedProducts,
+} from "../controllers/shopifyImport.controller.js";
 
 const router = Router();
 
-router.route("/auth").get(authShopify);
+// Public callback verified via Shopify HMAC + signed state token
 router.route("/callback").get(callbackShopify);
-// Baqi purane routes ke sath inhein add karein:
+
+// Protected workspace routes
+router.use(verifyJWT);
+router.route("/auth-url").post(createShopifyAuthUrl);
+router.route("/status").get(getShopifyStatus);
+router.route("/disconnect").delete(disconnectShopifyStore);
 router.route("/display-products").get(fetchShopifyProducts);
 router.route("/start-import").post(importSelectedProducts);
 
