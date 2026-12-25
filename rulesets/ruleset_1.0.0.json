@@ -13,7 +13,15 @@
           { "op": "strip_html" },
           { "op": "collapse_whitespace" },
           { "op": "trim" },
-          { "op": "title_case", "preserve_words": ["USB", "LED", "HDMI", "HD", "TV", "XL", "XXL", "BPA"] },
+          {
+            "op": "title_case",
+            "preserve_words": [
+              "USB", "LED", "LCD", "OLED", "IPS", "HDMI", "HD", "TV", "4K", "8K",
+              "WIFI", "SSD", "HDD", "RAM", "CPU", "GPU", "PC", "PD", "ANC", "DPI",
+              "RPM", "FPS", "GB", "TB", "MB", "BPA", "ABS", "PVC", "EVA", "PU",
+              "UPC", "EAN", "GTIN", "US", "UK", "EU", "XS", "XL", "XXL", "XXXL", "2XL", "3XL"
+            ]
+          },
           { "op": "max_length", "length": 200 }
         ]
       }

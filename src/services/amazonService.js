@@ -8,8 +8,18 @@ export const getAmazonBaseUrl = () =>
         ? "https://sandbox.sellingpartnerapi-na.amazon.com"
         : "https://sellingpartnerapi-na.amazon.com";
 
+let cachedToken = null;
+let cachedTokenExpiresAt = 0;
+
 // Exchange global SP-API refresh token for a short-lived access token
 export const getGlobalAccessToken = async () => {
+    if (cachedToken && Date.now() < cachedTokenExpiresAt) {
+        return {
+            accessToken: cachedToken,
+            expiresIn: Math.floor((cachedTokenExpiresAt - Date.now()) / 1000),
+        };
+    }
+
     const { AMAZON_REFRESH_TOKEN, AMAZON_CLIENT_ID, AMAZON_CLIENT_SECRET } = process.env;
 
     if (!AMAZON_REFRESH_TOKEN || !AMAZON_CLIENT_ID || !AMAZON_CLIENT_SECRET) {
@@ -31,7 +41,7 @@ export const getGlobalAccessToken = async () => {
             "Content-Type": "application/x-www-form-urlencoded",
         },
         body: params.toString(),
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(25000),
     });
 
     let data = {};
@@ -45,8 +55,12 @@ export const getGlobalAccessToken = async () => {
         throw new Error(data.error_description || "Amazon access token fetch failed.");
     }
 
+    const expiresIn = Number(data.expires_in) || 3600;
+    cachedToken = data.access_token;
+    cachedTokenExpiresAt = Date.now() + Math.max(expiresIn - 60, 60) * 1000;
+
     return {
         accessToken: data.access_token,
-        expiresIn: data.expires_in,
+        expiresIn,
     };
 };

@@ -1,6 +1,14 @@
 import crypto from "crypto";
 import mongoose from "mongoose";
 import { Workspace } from "../models/Workspace.js";
+import { Store } from "../models/Store.js";
+import { Product } from "../models/Product.js";
+import { ImportLog } from "../models/ImportLog.js";
+import { AmazonListing } from "../models/AmazonListing.js";
+import { ValidationResult } from "../models/ValidationResult.js";
+import { SellerReview } from "../models/SellerReview.js";
+import { SubmissionJob } from "../models/SubmissionJob.js";
+import { ListingStatusHistory } from "../models/ListingStatusHistory.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { sendEmail } from "../utils/sendEmail.js";
 
@@ -76,6 +84,39 @@ const formatWorkspaceForUser = (workspace, userId) => {
         ...obj,
         currentUserRole: isAdmin ? "admin" : "member",
         ...(isAdmin ? { inviteLink } : {}),
+    };
+};
+
+// Sequentially delete child documents so MongoDB transactions stay valid
+const runCascadeDelete = async (workspaceObjectId, session = null) => {
+    const filter = { workspaceId: workspaceObjectId };
+    const opts = session ? { session } : {};
+
+    const statusHistoryRes = await ListingStatusHistory.deleteMany(filter, opts);
+    const jobsRes = await SubmissionJob.deleteMany(filter, opts);
+    const reviewsRes = await SellerReview.deleteMany(filter, opts);
+    const validationsRes = await ValidationResult.deleteMany(filter, opts);
+    const listingsRes = await AmazonListing.deleteMany(filter, opts);
+    const importLogsRes = await ImportLog.deleteMany(filter, opts);
+    const productsRes = await Product.deleteMany(filter, opts);
+    const storesRes = await Store.deleteMany(filter, opts);
+    const workspaceRes = await Workspace.deleteOne({ _id: workspaceObjectId }, opts);
+
+    if (!workspaceRes.deletedCount) {
+        const err = new Error("Workspace not found.");
+        err.statusCode = 404;
+        throw err;
+    }
+
+    return {
+        statusHistory: statusHistoryRes.deletedCount || 0,
+        submissionJobs: jobsRes.deletedCount || 0,
+        sellerReviews: reviewsRes.deletedCount || 0,
+        validationResults: validationsRes.deletedCount || 0,
+        amazonListings: listingsRes.deletedCount || 0,
+        importLogs: importLogsRes.deletedCount || 0,
+        products: productsRes.deletedCount || 0,
+        stores: storesRes.deletedCount || 0,
     };
 };
 
@@ -244,9 +285,74 @@ export const joinWorkspace = asyncHandler(async (req, res) => {
 
     workspace.members.push({ user: req.user._id, role: "member" });
     await workspace.save();
+    await workspace.populate([
+        { path: "owner", select: "fullName email" },
+        { path: "members.user", select: "fullName email" },
+    ]);
 
     return res.status(200).json({
         message: "Successfully joined the workspace!",
         workspace: formatWorkspaceForUser(workspace, userId),
+    });
+});
+
+// 5. DELETE WORKSPACE (Admin/Owner only — permanent cascade delete)
+export const deleteWorkspace = asyncHandler(async (req, res) => {
+    const workspaceId = String(req.params?.workspaceId || "").trim();
+    const userId = req.user._id.toString();
+
+    if (!workspaceId || !mongoose.Types.ObjectId.isValid(workspaceId)) {
+        return res.status(400).json({ error: "A valid workspace ID is required." });
+    }
+
+    const workspace = await Workspace.findById(workspaceId).select("name owner members");
+    if (!workspace) {
+        return res.status(404).json({ error: "Workspace not found." });
+    }
+
+    if (!isWorkspaceAdmin(workspace, userId)) {
+        return res.status(403).json({
+            error: "Only workspace admins can delete this workspace.",
+        });
+    }
+
+    let deletedCounts;
+    const session = await mongoose.startSession();
+    try {
+        await session.withTransaction(async () => {
+            deletedCounts = await runCascadeDelete(workspace._id, session);
+        });
+    } catch (err) {
+        if (err?.statusCode === 404) {
+            return res.status(404).json({ error: err.message });
+        }
+
+        // Fall back safely on standalone local MongoDB instances without replica sets
+        const isTxnUnsupported =
+            err?.code === 20 ||
+            /Transaction numbers are only allowed|does not support transactions/i.test(
+                err?.message || ""
+            );
+
+        if (!isTxnUnsupported) {
+            throw err;
+        }
+
+        try {
+            deletedCounts = await runCascadeDelete(workspace._id);
+        } catch (fallbackErr) {
+            if (fallbackErr?.statusCode === 404) {
+                return res.status(404).json({ error: fallbackErr.message });
+            }
+            throw fallbackErr;
+        }
+    } finally {
+        await session.endSession();
+    }
+
+    return res.status(200).json({
+        message: `"${workspace.name}" deleted successfully.`,
+        deletedWorkspaceId: workspace._id.toString(),
+        deletedCounts,
     });
 });

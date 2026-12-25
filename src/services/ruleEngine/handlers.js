@@ -188,10 +188,10 @@ function applyUnit(value, p) {
     } else {
         return new Outcome(value, `unsupported type ${typeof value}`);
     }
-    if (rawUnit == null) {
-        rawUnit = p.assume_unit;
-        if (rawUnit == null) return new Outcome(value, "no unit given and the rule has no assume_unit");
-    }
+    if (rawUnit == null || (typeof rawUnit === "string" && rawUnit.trim() === "")) {
+    rawUnit = p.assume_unit;
+    if (rawUnit == null) return new Outcome(value, "no unit given and the rule has no assume_unit");
+}
     if (typeof rawUnit !== "string") return new Outcome(value, `unit must be text, got ${typeof rawUnit}`);
     const n = toDecimal(rawNumber);
     if (!n) return new Outcome(value, `cannot read a number from ${JSON.stringify(rawNumber)}`);

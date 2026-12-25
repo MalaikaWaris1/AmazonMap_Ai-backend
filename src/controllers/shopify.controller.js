@@ -3,6 +3,12 @@ import mongoose from "mongoose";
 import { Store } from "../models/Store.js";
 import { Workspace } from "../models/Workspace.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import { exchangeShopifyCodeForTokens } from "../services/shopifyService.js";
+import {
+    buildStoreTokenAad,
+    encryptToken,
+    isEncryptionKeyConfigured,
+} from "../utils/tokenCrypto.js";
 
 const SHOP_DOMAIN_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.myshopify\.com$/;
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -146,13 +152,14 @@ export const createShopifyAuthUrl = asyncHandler(async (req, res) => {
         });
     }
 
-    if (
+   if (
         !process.env.SHOPIFY_API_KEY ||
         !process.env.SHOPIFY_API_SECRET ||
-        !process.env.SHOPIFY_SCOPES
+        !process.env.SHOPIFY_SCOPES ||
+        !isEncryptionKeyConfigured()
     ) {
         return res.status(500).json({
-            error: "Shopify OAuth environment variables are not configured on the server.",
+            error: "Shopify OAuth or token encryption environment variables are not configured on the server.",
         });
     }
 
@@ -216,38 +223,46 @@ export const callbackShopify = asyncHandler(async (req, res) => {
     }
 
     try {
-        const tokenResponse = await fetch(`https://${shopDomain}/admin/oauth/access_token`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                client_id: process.env.SHOPIFY_API_KEY,
-                client_secret: process.env.SHOPIFY_API_SECRET,
-                code,
-            }),
-            signal: AbortSignal.timeout(10000),
+        const tokenData = await exchangeShopifyCodeForTokens({
+            shopDomain,
+            code,
         });
 
-        let tokenData = {};
-        try {
-            tokenData = await tokenResponse.json();
-        } catch {
-            tokenData = {};
+        if (!tokenData.refreshToken) {
+            console.error("Shopify OAuth did not return an expiring refresh_token.", {
+                shopDomain,
+                hasExpiresIn: Boolean(tokenData.expiresIn),
+            });
+            return failRedirect();
         }
 
-        if (!tokenResponse.ok || !tokenData.access_token) {
-            throw new Error(tokenData.error_description || "Access token exchange failed.");
-        }
+        const baseAad = buildStoreTokenAad(workspace._id, shopDomain);
+        const encryptedAccessToken = encryptToken(tokenData.accessToken, baseAad);
+        const encryptedRefreshToken = encryptToken(
+            tokenData.refreshToken,
+            `${baseAad}:refresh`
+        );
+
+        const accessTokenExpiresAt = tokenData.expiresIn
+            ? new Date(Date.now() + tokenData.expiresIn * 1000)
+            : null;
+        const refreshTokenExpiresAt = tokenData.refreshTokenExpiresIn
+            ? new Date(Date.now() + tokenData.refreshTokenExpiresIn * 1000)
+            : null;
 
         await Store.findOneAndUpdate(
             { workspaceId: workspace._id },
             {
                 $set: {
                     shopDomain,
-                    accessToken: tokenData.access_token,
+                    accessToken: encryptedAccessToken,
+                    refreshToken: encryptedRefreshToken,
+                    accessTokenExpiresAt,
+                    refreshTokenExpiresAt,
                     isActive: true,
                 },
             },
-            { upsert: true, new: true, runValidators: true }
+            { upsert: true, returnDocument: "after", runValidators: true }
         );
 
         return res.redirect(`${frontendUrl}/onboarding?shopify_status=success`);

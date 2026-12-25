@@ -42,6 +42,11 @@ const listingStatusHistorySchema = new Schema(
             type: Schema.Types.ObjectId,
             ref: "User",
         },
+        changedByRole: {
+            type: String,
+            enum: ["admin", "member", null],
+            default: null,
+        },
         changedAt: {
             type: Date,
             default: Date.now,

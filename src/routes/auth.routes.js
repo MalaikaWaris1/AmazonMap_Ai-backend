@@ -6,6 +6,8 @@ import {
     googleLogin,
     forgotPassword,
     resetPassword,
+    updateProfile,
+    changePassword,
 } from "../controllers/auth.controller.js";
 import { verifyJWT } from "../middleware/auth.middleware.js";
 
@@ -20,5 +22,7 @@ router.route("/reset-password/:token").put(resetPassword);
 
 // Protected authentication routes
 router.route("/logout").post(verifyJWT, logoutUser);
+router.route("/profile").patch(verifyJWT, updateProfile);
+router.route("/change-password").patch(verifyJWT, changePassword);
 
 export default router;

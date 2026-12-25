@@ -78,6 +78,11 @@ const submissionJobSchema = new Schema(
             ref: "User",
             required: true,
         },
+        submittedByRole: {
+            type: String,
+            enum: ["admin", "member", null],
+            default: null,
+        },
         // ERD: submitted_at (FR-LIST-003)
         submittedAt: {
             type: Date,

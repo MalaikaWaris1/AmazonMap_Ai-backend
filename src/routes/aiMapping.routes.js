@@ -6,7 +6,8 @@ import {
     getAiMappingStatus,
     listAiMappings,
     getAiMappingDetail,
-    saveAiMapping
+    saveAiMapping,
+    removePendingProduct
 } from "../controllers/aiMapping.controller.js";
 
 const router = Router();
@@ -29,6 +30,7 @@ router.route("/list").get(listAiMappings);
 // Single product: Shopify view + generated Amazon listing, and manual edit / approve
 router.route("/:productId")
     .get(getAiMappingDetail)
-    .put(saveAiMapping);
+    .put(saveAiMapping)
+    .delete(removePendingProduct);
 
 export default router;

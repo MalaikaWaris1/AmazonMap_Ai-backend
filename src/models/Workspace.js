@@ -37,6 +37,15 @@ const workspaceSchema = new Schema(
                     enum: ["admin", "member"],
                     default: "admin",
                 },
+                invitedBy: {
+                    type: Schema.Types.ObjectId,
+                    ref: "User",
+                    default: null,
+                },
+                joinedAt: {
+                    type: Date,
+                    default: Date.now,
+                },
             },
         ],
     },

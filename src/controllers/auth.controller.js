@@ -311,3 +311,80 @@ export const resetPassword = asyncHandler(async (req, res) => {
             message: "Password reset successfully. You can now log in.",
         });
 });
+// PATCH /api/v1/auth/profile — Seller Full Name update
+export const updateProfile = asyncHandler(async (req, res) => {
+    const rawName = String(req.body?.fullName ?? "").trim();
+
+    if (!rawName) {
+        return res.status(400).json({ error: "Full name cannot be empty." });
+    }
+    if (rawName.length < 2 || rawName.length > 100) {
+        return res.status(400).json({
+            error: "Full name must be between 2 and 100 characters.",
+        });
+    }
+
+    const updatedUser = await User.findByIdAndUpdate(
+        req.user._id,
+        { $set: { fullName: rawName } },
+        { new: true, runValidators: true }
+    ).select("-password -refreshToken -forgotPasswordToken -forgotPasswordExpiry");
+
+    if (!updatedUser) {
+        return res.status(404).json({ error: "User not found." });
+    }
+
+    return res.status(200).json({
+        message: "Profile updated successfully.",
+        user: updatedUser,
+    });
+});
+
+// PATCH /api/v1/auth/change-password — Existing password verify karke update
+export const changePassword = asyncHandler(async (req, res) => {
+    const currentPassword = String(req.body?.currentPassword ?? "");
+    const newPassword = String(req.body?.newPassword ?? "");
+
+    if (!currentPassword || !newPassword) {
+        return res.status(400).json({
+            error: "Current password and new password are required.",
+        });
+    }
+    if (newPassword.length < 6) {
+        return res.status(400).json({
+            error: "New password must be at least 6 characters.",
+        });
+    }
+    if (newPassword === currentPassword) {
+        return res.status(400).json({
+            error: "New password must be different from your current password.",
+        });
+    }
+
+    const user = await User.findById(req.user._id);
+    if (!user) {
+        return res.status(404).json({ error: "User not found." });
+    }
+
+    // Google OAuth account jis ka abhi password set nahi
+    if (!user.password) {
+        return res.status(400).json({
+            error: "This account uses Google sign-in and has no password yet. Use Forgot Password to set one.",
+        });
+    }
+
+    const isMatch = await user.isPasswordCorrect(currentPassword);
+    if (!isMatch) {
+        return res.status(400).json({
+            error: "Current password is incorrect.",
+        });
+    }
+
+    // User.js ka pre("save") hook password ko khud bcrypt hash kar dega
+    user.password = newPassword;
+    await user.save();
+
+    return res.status(200).json({
+        message: "Password updated successfully.",
+    });
+});
