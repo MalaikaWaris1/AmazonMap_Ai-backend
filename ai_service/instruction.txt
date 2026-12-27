@@ -1,0 +1,1 @@
+Convert the following Shopify product listing into a valid Amazon SP-API target JSON object, including the correct productType and attributes fields.
