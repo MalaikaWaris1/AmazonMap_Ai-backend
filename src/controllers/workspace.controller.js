@@ -9,6 +9,9 @@ import { ValidationResult } from "../models/ValidationResult.js";
 import { SellerReview } from "../models/SellerReview.js";
 import { SubmissionJob } from "../models/SubmissionJob.js";
 import { ListingStatusHistory } from "../models/ListingStatusHistory.js";
+import { AmazonStore } from "../models/AmazonStore.js"; // confirm named vs default export
+import { DataCleaningAudit } from "../models/DataCleaningAudit.js"; // confirm named vs default export
+import SupportTicket from "../models/SupportTicket.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { sendEmail } from "../utils/sendEmail.js";
 
@@ -100,6 +103,12 @@ const runCascadeDelete = async (workspaceObjectId, session = null) => {
     const importLogsRes = await ImportLog.deleteMany(filter, opts);
     const productsRes = await Product.deleteMany(filter, opts);
     const storesRes = await Store.deleteMany(filter, opts);
+    const amazonStoresRes = await AmazonStore.deleteMany(filter, opts);
+    const cleaningAuditsRes = await DataCleaningAudit.deleteMany(filter, opts);
+    const supportTicketsRes = await SupportTicket.deleteMany(
+        { workspaceId: workspaceObjectId.toString() },
+        opts
+    );
     const workspaceRes = await Workspace.deleteOne({ _id: workspaceObjectId }, opts);
 
     if (!workspaceRes.deletedCount) {
@@ -117,8 +126,12 @@ const runCascadeDelete = async (workspaceObjectId, session = null) => {
         importLogs: importLogsRes.deletedCount || 0,
         products: productsRes.deletedCount || 0,
         stores: storesRes.deletedCount || 0,
+        amazonStores: amazonStoresRes.deletedCount || 0,
+        dataCleaningAudits: cleaningAuditsRes.deletedCount || 0,
+        supportTickets: supportTicketsRes.deletedCount || 0,
     };
-};
+    };
+
 
 // 1. GET ALL WORKSPACES FOR LOGGED-IN USER
 export const getMyWorkspaces = asyncHandler(async (req, res) => {

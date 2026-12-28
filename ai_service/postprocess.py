@@ -14,9 +14,18 @@ CURRENCY = "USD"
 VALID_REQUIREMENTS = {"LISTING", "LISTING_PRODUCT_ONLY", "LISTING_OFFER_ONLY"}
 LISTING_KEYS = ("productType", "requirements", "attributes")
 REQUIRED_ATTRIBUTES = ["item_name", "brand", "color", "recommended_browse_nodes", "standard_price"]
+_PLACEHOLDER_VALUES = {"", "n/a", "none", "null"}
 
 _FENCE_START = re.compile(r"^```(?:json)?\s*", re.IGNORECASE)
 _FENCE_END = re.compile(r"\s*```\s*$")
+
+
+def _is_missing_value(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() in _PLACEHOLDER_VALUES
+    return False
 
 
 # --------------------------------------------------------------------------- #
@@ -155,7 +164,7 @@ def _has_attribute(listing: dict, name: str) -> bool:
         isinstance(entries, list)
         and bool(entries)
         and isinstance(entries[0], dict)
-        and entries[0].get("value") not in (None, "")
+        and not _is_missing_value(entries[0].get("value"))
     )
 
 
@@ -171,7 +180,7 @@ def fill_missing(listing: dict, ctx: dict) -> list[str]:
         filled.append("requirements")
 
     def put(name: str, value: Any, **extra):
-        if value in (None, ""):
+        if _is_missing_value(value):
             return
         attributes[name] = [{"value": value, "marketplace_id": MARKETPLACE_ID, **extra}]
         filled.append(name)
@@ -200,7 +209,7 @@ def validate_listing(listing: Any, needs_size: bool = False) -> list[str]:
     if not isinstance(listing, dict):
         return ["listing_not_object"]
     issues: list[str] = []
-    if not isinstance(listing.get("productType"), str) or not listing.get("productType"):
+    if not isinstance(listing.get("productType"), str) or _is_missing_value(listing.get("productType")):
         issues.append("missing_productType")
     if listing.get("requirements") not in VALID_REQUIREMENTS:
         issues.append("bad_requirements")
@@ -215,7 +224,7 @@ def validate_listing(listing: Any, needs_size: bool = False) -> list[str]:
             issues.append(f"missing_{name}")
             continue
         entry = entries[0]
-        if entry.get("value") in (None, ""):
+        if _is_missing_value(entry.get("value")):
             issues.append(f"missing_{name}")
             continue
         if entry.get("marketplace_id") != MARKETPLACE_ID:

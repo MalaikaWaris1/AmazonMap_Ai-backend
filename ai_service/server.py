@@ -30,6 +30,10 @@ async def lifespan(app: FastAPI):
     runner = create_runner()
     runner.load()  # blocks until the model is in GPU memory, so /health only answers when ready
     app.state.runner = runner
+    if os.getenv("AI_FAKE_MODEL") == "1" or runner.name == "fake-model":
+        log.warning(
+            "AI_FAKE_MODEL=1 is active - running FakeRunner (stand-in responses, NOT the fine-tuned Qwen model)."
+        )
     if not os.getenv("AI_SERVICE_TOKEN"):
         log.warning("AI_SERVICE_TOKEN is not set - the API is open to anyone with the URL.")
     yield

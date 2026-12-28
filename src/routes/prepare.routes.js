@@ -8,7 +8,7 @@ import {
   savePrepareAnswers,
   remapSingleProduct,
   sendToSellerReview,
-  publishReadyListings,
+  
 } from "../controllers/prepare.controller.js";
 
 const router = Router();
@@ -22,6 +22,13 @@ router.route("/products/:productId").get(getPrepareProductDetail);
 router.route("/products/:productId/answers").patch(savePrepareAnswers);
 router.route("/products/:productId/re-map").post(remapSingleProduct);
 router.route("/review").post(sendToSellerReview);
-router.route("/publish").post(publishReadyListings);
+// Disabled: bypassed Seller Review approval and marked listings SUBMITTED directly.
+// Use /api/v1/seller-review and /api/v1/amazon-listings instead.
+router.route("/publish").post((req, res) => {
+  return res.status(410).json({
+    error: "Direct publishing from /prepare/publish is disabled. Use Seller Review and Amazon Listings instead.",
+    code: "ENDPOINT_DISABLED",
+  });
+});
 
 export default router;

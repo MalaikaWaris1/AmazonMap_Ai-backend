@@ -407,18 +407,23 @@ export const importSelectedProducts = asyncHandler(async (req, res) => {
     targetIds = Array.from(uniqueIds).slice(0, MAX_IMPORT_LIMIT);
   }
 
+  let createdCount = 0;
+  let updatedCount = 0;
+  let warningCount = 0;
+  let failedCount = 0;
+
   if (targetIds.length === 0) {
     const importLog = await ImportLog.create({
-    workspaceId,
-    fetched: createdCount + updatedCount,
-    created: createdCount,
-    updated: updatedCount,
-    warnings: warningCount,
-    failed: failedCount,
-    status: failedCount > 0 ? "PARTIAL" : "COMPLETED",
-    importedBy: actorId,
-    importedByRole: actorRole,
-  });
+      workspaceId,
+      fetched: createdCount + updatedCount,
+      created: createdCount,
+      updated: updatedCount,
+      warnings: warningCount,
+      failed: failedCount,
+      status: failedCount > 0 ? "PARTIAL" : "COMPLETED",
+      importedBy: actorId,
+      importedByRole: actorRole,
+    });
 
     return res.status(200).json({
       message: "No products selected for import.",
@@ -457,8 +462,10 @@ export const importSelectedProducts = asyncHandler(async (req, res) => {
       created: 0,
       updated: 0,
       warnings: 0,
-      triggeredBy: actorId,
-      triggeredByRole: actorRole,
+      failed: 0,
+      status: "COMPLETED",
+      importedBy: actorId,
+      importedByRole: actorRole,
     });
 
     return res.status(200).json({
@@ -472,10 +479,6 @@ export const importSelectedProducts = asyncHandler(async (req, res) => {
     });
   }
 
-  let createdCount = 0;
-  let updatedCount = 0;
-  let warningCount = 0;
-  let failedCount = 0;
   const importedProductIds = [];
 
   const batchResults = await runInBatches(
@@ -545,10 +548,24 @@ export const importSelectedProducts = asyncHandler(async (req, res) => {
       console.error("Shopify import item failed:", result.reason?.message);
     }
   }
+if (createdCount === 0 && updatedCount === 0 && failedCount > 0) {
+    const importLog = await ImportLog.create({
+      workspaceId,
+      fetched: 0,
+      created: 0,
+      updated: 0,
+      warnings: 0,
+      failed: failedCount,
+      status: "FAILED",
+      importedBy: actorId,
+      importedByRole: actorRole,
+    });
 
-  if (createdCount === 0 && updatedCount === 0 && failedCount > 0) {
     return res.status(502).json({
       error: "Import failed. Check Shopify store connection and permissions.",
+      failedCount,
+      skippedCount,
+      stats: importLog,
     });
   }
 
@@ -558,8 +575,10 @@ export const importSelectedProducts = asyncHandler(async (req, res) => {
     created: createdCount,
     updated: updatedCount,
     warnings: warningCount,
-    triggeredBy: actorId,
-    triggeredByRole: actorRole,
+    failed: failedCount,
+    status: failedCount > 0 ? "PARTIAL" : "COMPLETED",
+    importedBy: actorId,
+    importedByRole: actorRole,
   });
 
   res.status(200).json({

@@ -20,13 +20,42 @@ const app = express();
 
 const allowedOrigins = (process.env.CORS_ORIGIN || "")
   .split(",")
-  .map((s) => s.trim())
+  .map((s) => s.trim().replace(/\/+$/, ""))
   .filter(Boolean);
+
+const isProd = process.env.NODE_ENV === "production";
+
+if (isProd && (allowedOrigins.length === 0 || allowedOrigins.includes("*"))) {
+  throw new Error(
+    "CORS_ORIGIN must be explicitly set (no wildcard) in production."
+  );
+}
+
+if (allowedOrigins.length === 0) {
+  console.warn(
+    "[CORS] CORS_ORIGIN is empty — allowing origins in non-production mode."
+  );
+}
 
 app.use(
   cors({
-    origin:
-      allowedOrigins.length > 1 ? allowedOrigins : allowedOrigins[0] || true,
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      const normalized = origin.replace(/\/+$/, "");
+
+      if (allowedOrigins.length === 0 && !isProd) {
+        return callback(null, true);
+      }
+
+      if (allowedOrigins.includes(normalized)) {
+        return callback(null, true);
+      }
+
+      const err = new Error("Origin not allowed by CORS.");
+      err.statusCode = 403;
+      err.code = "CORS_NOT_ALLOWED";
+      return callback(err);
+    },
     credentials: true,
   })
 );

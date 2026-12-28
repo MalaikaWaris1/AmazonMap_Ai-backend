@@ -33,8 +33,7 @@
       "params": {
         "ops": [
           { "op": "collapse_whitespace" },
-          { "op": "trim" },
-          { "op": "title_case" }
+          { "op": "trim" }
         ]
       }
     },

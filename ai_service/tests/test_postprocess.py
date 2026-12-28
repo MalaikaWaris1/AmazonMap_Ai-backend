@@ -124,3 +124,21 @@ def test_size_required_only_when_product_has_size():
     no_size_ctx = {**CTX, "needs_size": False, "size": None}
     assert pp.process(json.dumps(listing), no_size_ctx)["valid"]
     assert "missing_size" not in pp.process(json.dumps(listing), CTX)["issues"]  # filled from Shopify
+
+def test_placeholder_na_is_rejected_or_replaced():
+    listing = good_listing(
+        color=[{"value": "N/A", "marketplace_id": MID}],
+        brand=[{"value": " n/a ", "marketplace_id": MID}],
+    )
+    # Shopify mein real Color aur Brand hain, to fill_missing overwrite karega
+    repaired = pp.process(json.dumps(listing), CTX)
+    assert repaired["valid"] is True
+    assert set(repaired["filled_fields"]) >= {"color", "brand"}
+    assert repaired["listing"]["attributes"]["color"][0]["value"] == "Black/White"
+
+    # Shopify mein bhi missing/N/A ho to invalid flag hoga
+    empty_ctx = {**CTX, "color": "N/A", "vendor": ""}
+    rejected = pp.process(json.dumps(listing), empty_ctx)
+    assert rejected["valid"] is False
+    assert "missing_color" in rejected["issues"]
+    assert "missing_brand" in rejected["issues"]

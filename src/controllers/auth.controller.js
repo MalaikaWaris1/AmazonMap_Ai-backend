@@ -116,9 +116,9 @@ export const loginUser = asyncHandler(async (req, res) => {
         return res.status(400).json({ error: "Please enter a valid email address" });
     }
 
-    const user = await User.findOne({ email: cleanEmail });
+   const user = await User.findOne({ email: cleanEmail });
     if (!user) {
-        return res.status(404).json({ error: "User does not exist" });
+        return res.status(401).json({ error: "Invalid credentials" });
     }
     if (!user.password && user.googleId) {
         return res.status(400).json({
@@ -369,7 +369,7 @@ export const changePassword = asyncHandler(async (req, res) => {
     // Google OAuth account jis ka abhi password set nahi
     if (!user.password) {
         return res.status(400).json({
-            error: "This account uses Google sign-in and has no password yet. Use Forgot Password to set one.",
+            error: "This account uses Google sign-in and has no password yet. Use Forgot Password to set one.",//may be change later...invalid credentials..
         });
     }
 
