@@ -481,6 +481,10 @@ export const importSelectedProducts = asyncHandler(async (req, res) => {
 
   const importedProductIds = [];
 
+  const currency = await shopifyService
+    .getShopCurrency(store.shopDomain, store.accessToken)
+    .catch(() => null);
+
   const batchResults = await runInBatches(
     idsToProcess,
     FETCH_CONCURRENCY,
@@ -505,7 +509,7 @@ export const importSelectedProducts = asyncHandler(async (req, res) => {
           {
             $set: {
               ...canonical,
-              rawShopifyData: rawDeepData,
+              rawShopifyData: { ...rawDeepData, currency },
               lastUpdatedBy: actorId,
               lastUpdatedByRole: actorRole,
             },
@@ -518,7 +522,7 @@ export const importSelectedProducts = asyncHandler(async (req, res) => {
       const created = await Product.create({
         ...canonical,
         workspaceId,
-        rawShopifyData: rawDeepData,
+        rawShopifyData: { ...rawDeepData, currency },
         importedBy: actorId,
         importedByRole: actorRole,
         lastUpdatedBy: actorId,

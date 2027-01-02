@@ -93,6 +93,8 @@ export const buildShopifyPayload = (product) => {
             vendor: raw.vendor || "",
             product_type: raw.product_type || product.category || "",
             tags: raw.tags || "",
+            body_html: raw.body_html || "",
+            currency: raw.currency || null,
             options: Array.isArray(raw.options) ? raw.options : [],
             variants: Array.isArray(raw.variants) ? raw.variants.slice(0, 1) : []
         }

@@ -93,7 +93,7 @@ class FakeRunner:
             "brand": [{"value": data.get("Shopify_Vendor", ""), "marketplace_id": mid}],
             "color": [{"value": attrs.get("Color", "N/A"), "marketplace_id": mid}],
             "recommended_browse_nodes": [{"value": 679255011, "marketplace_id": mid}],
-            "standard_price": [{"value": float(data.get("Shopify_Price") or 0), "currency": "USD", "marketplace_id": mid}],
+            "standard_price": [{"value": float(attrs.get("Price") or 0), "currency": "USD", "marketplace_id": mid}],
         }
         if "Size" in attrs:
             attributes["size"] = [{"value": attrs["Size"], "marketplace_id": mid}]

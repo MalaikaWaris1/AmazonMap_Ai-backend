@@ -15,9 +15,11 @@ Run `python selfcheck.py --jsonl <train/test jsonl> --write-instruction` once to
 """
 from __future__ import annotations
 
+import html
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -32,17 +34,14 @@ DEFAULT_INSTRUCTION = (
     "with productType, requirements and attributes. Return only valid JSON."
 )
 
-# Logical field -> key name used in the training "input" JSON.
-# Only Shopify_Raw_Attributes and Shopify_Tags are confirmed from the notebook; verify the rest with selfcheck.py.
-KEY_MAP = {
-    "title": "Shopify_Title",
-    "vendor": "Shopify_Vendor",
-    "product_type": "Shopify_Product_Type",
-    "tags": "Shopify_Tags",
-    "price": "Shopify_Price",
-    "sku": "Shopify_SKU",
-    "raw_attributes": "Shopify_Raw_Attributes",
-}
+# (store category words, browse node used for that group in train.jsonl).
+# The nodes come from synthetic data: verify them in Seller Central.
+BROWSE_NODES = [
+    (("footwear", "shoe", "sneaker", "boot"), 679255011),
+    (("shirt", "top", "apparel", "clothing", "dress"), 7141123011),
+    (("electronic",), 172282),
+    (("home", "kitchen"), 1055398),
+]
 
 _PLACEHOLDER_OPTION_VALUES = {"default title", ""}
 
@@ -93,30 +92,55 @@ def raw_attributes(product: dict) -> dict:
     return out
 
 
+def browse_node(product_type: str):
+    words = re.findall(r"[a-z]+", (product_type or "").lower())
+    for keys, node in BROWSE_NODES:
+        if any(w.startswith(k) for w in words for k in keys):
+            return node
+    return None
+
+
 def build_context(product: dict) -> dict:
-    """Everything the service needs from one Shopify product: the model input plus plain facts for validation."""
+    """Model input in the training layout, plus the Shopify facts used to check the output."""
     variant = _first_variant(product)
     attrs = raw_attributes(product)
     lowered = {k.lower(): v for k, v in attrs.items()}
-
+    color = lowered.get("color") or lowered.get("colour")
+    size = lowered.get("size")
     price = variant.get("price")
+    body = product.get("body_html") or ""
+    node = browse_node(product.get("product_type"))
+
+    trained = {"Price": str(price if price is not None else "")}
+    if color:
+        trained["Color"] = color
+    if size:
+        trained["Size"] = size
+    else:
+        other = [v for k, v in attrs.items() if k.lower() not in ("color", "colour")]
+        if other:
+            trained["Specification"] = other[0]
+
     model_input = {
-        KEY_MAP["title"]: product.get("title") or "",
-        KEY_MAP["vendor"]: product.get("vendor") or "",
-        KEY_MAP["product_type"]: product.get("product_type") or "",
-        KEY_MAP["tags"]: _tags_to_string(product.get("tags")),
-        KEY_MAP["price"]: price if price is not None else "",
-        KEY_MAP["sku"]: variant.get("sku") or "",
-        KEY_MAP["raw_attributes"]: attrs,
+        "Shopify_Title": product.get("title") or "",
+        "Shopify_Description": body,
+        "Shopify_Vendor": product.get("vendor") or "",
+        "Shopify_Tags": _tags_to_string(product.get("tags")),
+        "Shopify_Raw_Attributes": trained,
     }
+    if node:
+        model_input["Amazon_Browse_Node"] = node
     return {
         "model_input": model_input,
         "title": (product.get("title") or "").strip(),
         "vendor": (product.get("vendor") or "").strip(),
+        "description": " ".join(html.unescape(re.sub(r"<[^>]+>", " ", body)).split()),
         "price": price,
-        "color": lowered.get("color") or lowered.get("colour"),
-        "size": lowered.get("size"),
+        "color": color,
+        "size": size,
         "needs_size": "size" in lowered,
+        "browse_node": node,
+        "currency": product.get("currency"),
     }
 
 

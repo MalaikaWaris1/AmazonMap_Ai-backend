@@ -14,6 +14,7 @@ HEADERS = {"x-api-key": "test-secret"}
 
 REST_PRODUCT = {
     "id": 8123,
+    "currency": "USD",
     "title": "StrideForm Men's Knit Running Shoes",
     "vendor": "StrideForm",
     "product_type": "Footwear",
@@ -57,7 +58,8 @@ def test_prompt_matches_training_layout():
     messages = prompt.build_messages(ctx["model_input"])
     assert [m["role"] for m in messages] == ["system", "user"]
     model_input = ctx["model_input"]
-    assert model_input["Shopify_Raw_Attributes"] == {"Color": "Black/White", "Size": "10"}
+    assert model_input["Shopify_Raw_Attributes"] == {"Price": "96.00", "Color": "Black/White", "Size": "10"}
+    assert "Shopify_Description" in model_input and model_input["Amazon_Browse_Node"] == 679255011
     assert model_input["Shopify_Tags"] == "men, running, shoes"
     assert ctx["needs_size"] is True
 
@@ -65,5 +67,5 @@ def test_prompt_matches_training_layout():
 def test_default_title_option_is_ignored():
     product = {**REST_PRODUCT, "options": [{"name": "Title"}], "variants": [{"sku": "A", "price": "5", "option1": "Default Title"}]}
     ctx = prompt.build_context(product)
-    assert ctx["model_input"]["Shopify_Raw_Attributes"] == {}
+    assert ctx["model_input"]["Shopify_Raw_Attributes"] == {"Price": "5"}
     assert ctx["needs_size"] is False

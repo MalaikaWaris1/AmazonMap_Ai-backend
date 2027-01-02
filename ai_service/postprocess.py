@@ -14,6 +14,14 @@ CURRENCY = "USD"
 VALID_REQUIREMENTS = {"LISTING", "LISTING_PRODUCT_ONLY", "LISTING_OFFER_ONLY"}
 LISTING_KEYS = ("productType", "requirements", "attributes")
 REQUIRED_ATTRIBUTES = ["item_name", "brand", "color", "recommended_browse_nodes", "standard_price"]
+CATEGORY_TYPES = {679255011: "SHOES", 7141123011: "APPAREL"}
+# productType values present in train.jsonl. Verify against Amazon's Product Type Definitions.
+KNOWN_TYPES = set("""AIR_FRYER AIR_PURIFIER APPAREL BLENDER BLUETOOTH_SPEAKER CLOTHES_DRYER COFFEE_MAKER
+DISHWASHER ELECTRIC_GRIDDLE ELECTRIC_KETTLE ELECTRONIC_DEVICE FOOD_PROCESSOR HAND_MIXER HOME_APPLIANCE
+ICE_MAKER INKJET_PRINTER JUICER LAPTOP LASER_PRINTER MECHANICAL_KEYBOARD MICROWAVE_OVEN MIRRORLESS_CAMERA
+PERSONAL_BLENDER PORTABLE_SSD POWER_BANK PRESSURE_COOKER PROJECTOR RICE_COOKER ROBOT_VACUUM SHOES
+SMARTPHONE SMARTWATCH SMART_DISPLAY STAND_MIXER STEAM_MOP TABLET TOASTER TOWER_FAN WASHING_MACHINE
+WEBCAM WIRELESS_EARBUDS""".split())
 _PLACEHOLDER_VALUES = {"", "n/a", "none", "null"}
 
 _FENCE_START = re.compile(r"^```(?:json)?\s*", re.IGNORECASE)
@@ -179,25 +187,41 @@ def fill_missing(listing: dict, ctx: dict) -> list[str]:
         listing["requirements"] = "LISTING"
         filled.append("requirements")
 
-    def put(name: str, value: Any, **extra):
+    def fix(name: str, value: Any, **extra):
+        """Use the Shopify value. A model value with no Shopify source is removed."""
         if _is_missing_value(value):
+            attributes.pop(name, None)
+            return
+        if _has_attribute(listing, name) and str(attributes[name][0]["value"]) == str(value):
             return
         attributes[name] = [{"value": value, "marketplace_id": MARKETPLACE_ID, **extra}]
         filled.append(name)
 
-    if not _has_attribute(listing, "item_name"):
-        put("item_name", ctx.get("title"))
-    if not _has_attribute(listing, "brand"):
-        put("brand", ctx.get("vendor"))
-    if not _has_attribute(listing, "color"):
-        put("color", ctx.get("color"))
-    if ctx.get("needs_size") and not _has_attribute(listing, "size"):
-        put("size", ctx.get("size"))
-    if not _has_attribute(listing, "standard_price"):
+    try:
+        price = round(float(ctx.get("price")), 2)
+    except (TypeError, ValueError):
+        price = None
+    if _has_attribute(listing, "standard_price"):
         try:
-            put("standard_price", round(float(ctx.get("price")), 2), currency=CURRENCY)
+            attributes["standard_price"][0]["value"] = float(attributes["standard_price"][0]["value"])
         except (TypeError, ValueError):
             pass
+
+    fix("item_name", ctx.get("title"))
+    fix("brand", ctx.get("vendor"))
+    fix("color", ctx.get("color"))
+    fix("size", ctx.get("size"))
+    # Never label a price with a currency we were not given.
+    currency = ctx.get("currency", CURRENCY)
+    if _has_attribute(listing, "standard_price"):
+        entry = attributes["standard_price"][0]
+        if entry.get("currency") != currency or entry.get("marketplace_id") != MARKETPLACE_ID:
+            attributes.pop("standard_price")
+    fix("standard_price", price if currency else None, currency=currency)
+    if "browse_node" in ctx:
+        fix("recommended_browse_nodes", str(ctx["browse_node"]) if ctx["browse_node"] else None)
+    if ctx.get("description"):
+        fix("product_description", ctx["description"])
     return filled
 
 
@@ -253,6 +277,12 @@ def process(raw_text: str | None, ctx: dict, raw_limit: int = 4000) -> dict:
         "raw_output": (raw_text or "")[:raw_limit],
         "repaired_json": repaired,
     }
+    broken = False
+    if parsed is None:
+        # Everything except productType comes from Shopify, so broken output is still usable.
+        found = re.search(r'"productType"\s*:\s*"([A-Z_]+)"', raw_text or "")
+        if found:
+            parsed, broken = {"productType": found.group(1)}, True
     if parsed is None:
         return {
             **base,
@@ -266,8 +296,22 @@ def process(raw_text: str | None, ctx: dict, raw_limit: int = 4000) -> dict:
         }
 
     listing, normalized, dropped = normalize_listing(parsed)
+    if isinstance(listing.get("attributes"), dict):
+        known = set(REQUIRED_ATTRIBUTES) | {"size", "product_description"}
+        dropped += [k for k in listing["attributes"] if k not in known]
+        listing["attributes"] = {k: v for k, v in listing["attributes"].items() if k in known}
     filled = fill_missing(listing, ctx)
+    # Clothing and footwear: the store category decides. Other types must be a known one.
+    forced = CATEGORY_TYPES.get(ctx.get("browse_node"))
+    if forced:
+        if listing.get("productType") != forced:
+            listing["productType"] = forced
+            filled.append("productType")
+    elif "browse_node" in ctx and listing.get("productType") not in KNOWN_TYPES:
+        listing.pop("productType", None)
     issues = validate_listing(listing, needs_size=bool(ctx.get("needs_size")))
+    if broken:
+        issues.append("model_output_broken")
     return {
         **base,
         "parsed": True,

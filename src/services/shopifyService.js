@@ -303,6 +303,19 @@ export const getDeepProductData = async (shopDomain, accessToken, productId) => 
   return data.product;
 };
 
+// Store currency. Shopify product JSON has prices but no currency.
+export const getShopCurrency = async (shopDomain, accessToken) => {
+  const validDomain = assertValidShopDomain(shopDomain);
+  const url = `https://${validDomain}/admin/api/${getShopifyApiVersion()}/shop.json?fields=currency`;
+  const response = await fetchWithTimeout(url, {
+    method: "GET",
+    headers: { "X-Shopify-Access-Token": accessToken },
+  });
+  if (!response.ok) return null;
+  const data = await response.json();
+  return data?.shop?.currency || null;
+};
+
 // 3. OAUTH: Exchange Code for Expiring Offline Tokens
 export const exchangeShopifyCodeForTokens = async ({ shopDomain, code }) => {
   const validDomain = assertValidShopDomain(shopDomain);

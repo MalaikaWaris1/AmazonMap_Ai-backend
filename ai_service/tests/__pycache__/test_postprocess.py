@@ -103,8 +103,9 @@ def test_wrong_marketplace_and_currency_are_flagged():
     bad = good_listing(
         standard_price=[{"value": 96.0, "currency": "EUR", "marketplace_id": "XXXX"}],
     )
-    issues = pp.process(json.dumps(bad), CTX)["issues"]
-    assert "bad_currency" in issues and "bad_marketplace_standard_price" in issues
+    result = pp.process(json.dumps(bad), CTX)  # Shopify facts replace the wrong entry
+    entry = result["listing"]["attributes"]["standard_price"][0]
+    assert entry["currency"] == "USD" and entry["marketplace_id"] == MID
 
 
 def test_garbage_output_is_unparseable():
@@ -142,3 +143,35 @@ def test_placeholder_na_is_rejected_or_replaced():
     assert rejected["valid"] is False
     assert "missing_color" in rejected["issues"]
     assert "missing_brand" in rejected["issues"]
+
+def test_shopify_facts_beat_model_values_and_guesses_are_removed():
+    listing = good_listing(color=[{"value": "Teal", "marketplace_id": MID}],
+                           material=[{"value": "Leather", "marketplace_id": MID}])
+    result = pp.process(json.dumps(listing), CTX)
+    assert result["listing"]["attributes"]["color"][0]["value"] == "Black/White"
+    assert "material" not in result["listing"]["attributes"]
+    result = pp.process(json.dumps(listing), {**CTX, "color": None})
+    assert "color" not in result["listing"]["attributes"] and "missing_color" in result["issues"]
+
+
+def test_broken_output_still_builds_listing_from_shopify():
+    raw = '{"productType": "SHOES", "brand": "x" "color": '
+    result = pp.process(raw, {**CTX, "browse_node": 679255011})
+    assert result["parsed"] and result["listing"]["attributes"]["brand"][0]["value"] == "StrideForm"
+
+
+def test_store_category_and_known_types_decide_product_type():
+    wrong = {**good_listing(), "productType": "APPAREL"}
+    result = pp.process(json.dumps(wrong), {**CTX, "browse_node": 679255011})
+    assert result["listing"]["productType"] == "SHOES" and result["valid"]
+    odd = {**good_listing(), "productType": "MATCHA"}
+    result = pp.process(json.dumps(odd), {**CTX, "browse_node": 1055398})
+    assert "missing_productType" in result["issues"]
+
+
+def test_price_keeps_store_currency_and_unknown_currency_is_not_assumed():
+    result = pp.process(json.dumps(good_listing()), {**CTX, "currency": "PKR"})
+    assert result["listing"]["attributes"]["standard_price"][0]["currency"] == "PKR"
+    assert "bad_currency" in result["issues"]
+    result = pp.process(json.dumps(good_listing()), {**CTX, "currency": None})
+    assert "missing_standard_price" in result["issues"]
